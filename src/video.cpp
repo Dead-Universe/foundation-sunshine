@@ -62,6 +62,7 @@ extern "C" {
   #include "platform/windows/pyrowave/color_metadata.h"
   #include "platform/windows/pyrowave/cpu_encoder.h"
   #include "platform/windows/pyrowave/gpu_encoder.h"
+  #include "platform/windows/console_input_bridge.h"
 extern "C" {
   #include <libavutil/hwcontext_d3d11va.h>
 }
@@ -1898,6 +1899,10 @@ namespace video {
   std::string
   resolve_capture_display(const config_t &config) {
 #ifdef _WIN32
+    if (config.display_name == VDD_NAME && platf::console_input_bridge::persistent_service_core &&
+        config::video.capture == "vdd") {
+      return config.display_name;
+    }
     if (config.pin_display) {
       // Inactive CCD paths can retain a GDI name since reassigned to a physical monitor.
       const auto paths = display_device::w_utils::query_display_config(display_device::w_utils::ACTIVE_ONLY_DEVICES);
@@ -5488,6 +5493,17 @@ namespace video {
     // The token itself does not initialize CUDA or create a GPU context.
     const auto nvenc_factory = nvenc::nvenc_dynamic_factory::get();
     const auto cuda_probe_contexts = nvenc_factory ? nvenc_factory->retain_cuda_interop_contexts() : nullptr;
+#endif
+
+#ifdef _WIN32
+    // A sealed service-session producer has no console-local CCD display ID.
+    // Keep the real capture/encoder probe and use its existing auto-selection
+    // policy only for this VDD target; explicit physical targets stay exact.
+    if (target && platf::console_input_bridge::persistent_service_core &&
+        config::video.capture == "vdd" && target->output_name.empty() &&
+        target->policy == probe_target_policy_e::vdd_compatible) {
+      target->policy = probe_target_policy_e::backend_autoselect;
+    }
 #endif
 
     const auto configured_output_name = target ? target->output_name : config::video.output_name;
