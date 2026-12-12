@@ -32,6 +32,7 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE: DWORD {
 #include "vdd_capture_policy.h"
 #include "display_device/windows_utils.h"
 #include "misc.h"
+#include "console_input_bridge.h"
 #include "src/config.h"
 #include "src/cursor_channel.h"
 #include "src/display_device/display_device.h"
@@ -606,7 +607,7 @@ namespace platf::dxgi {
   }
 
   int
-  display_base_t::init(const ::video::config_t &config, const std::string &display_name) {
+  display_base_t::init(const ::video::config_t &config, const std::string &display_name, bool direct_vdd_capture) {
     static std::once_flag windows_cpp_once_flag;
 
     capture_contract = config.effective_frame_pipeline_policy().capture;
@@ -649,6 +650,10 @@ namespace platf::dxgi {
       BOOST_LOG(debug) << "[Display Init] Initializing display: " << display_name;
     }
 
+    // Service session 0 cannot enumerate interactive DXGI outputs. Resolve
+    // the real sealed producer before entering that session-local API path.
+    const bool service_headless = direct_vdd_capture && console_input_bridge::persistent_service_core;
+
     adapter_t::pointer adapter_p;
     // Tries:
     //   0 - normal pass with the configured adapter filter (if any).
@@ -656,7 +661,7 @@ namespace platf::dxgi {
     //   2 - last resort: if the configured adapter never matched, drop the
     //       filter and accept any adapter so a misconfigured / stale
     //       adapter_name doesn't make capture init fail outright.
-    for (int tries = 0; tries < 3 && !output; ++tries) {
+    for (int tries = 0; tries < 3 && !output && !service_headless; ++tries) {
       if (tries == 1) {
         SetThreadExecutionState(ES_DISPLAY_REQUIRED);
         Sleep(500);
@@ -701,7 +706,8 @@ namespace platf::dxgi {
           }
 
           const bool output_accepted = (is_rdp_session && !is_running_as_system_user) ||
-                                       ((is_rdp_session || desc.AttachedToDesktop) && test_dxgi_duplication(adapter_tmp, output_tmp, false));
+                                       ((is_rdp_session || desc.AttachedToDesktop) &&
+                                        (direct_vdd_capture || test_dxgi_duplication(adapter_tmp, output_tmp, false)));
 
           if (output_accepted) {
             BOOST_LOG(is_rdp_session ? info : debug) << "[Display Init] Selected display: " << to_utf8(desc.DeviceName);
@@ -738,7 +744,7 @@ namespace platf::dxgi {
       }
     }
 
-    if (!output) {
+    if (!output && !init_headless_target(config)) {
       BOOST_LOG(error) << "Failed to locate an output device"sv;
       return -1;
     }
@@ -890,7 +896,7 @@ namespace platf::dxgi {
     }
 
     dxgi::output6_t output6 {};
-    status = output->QueryInterface(IID_IDXGIOutput6, (void **) &output6);
+    status = output ? output->QueryInterface(IID_IDXGIOutput6, (void **) &output6) : E_NOINTERFACE;
     if (SUCCEEDED(status)) {
       DXGI_OUTPUT_DESC1 desc1;
       output6->GetDesc1(&desc1);
@@ -1312,11 +1318,16 @@ namespace platf {
 
     // Only try direct capture for the actual, unambiguous virtual output.
     // Automatic encoder/diagnostic probes keep the existing DDX/WGC order.
+    // Session 0 has no CCD inventory. Only an unnamed or virtual target may
+    // use the service's verified, unique sealed producer.
+    const bool service_target = console_input_bridge::persistent_service_core &&
+                                capture_backend == "vdd" &&
+                                (display_name.empty() || display_name == VDD_NAME);
     const bool direct_target =
       (capture_backend == "vdd" || (capture_backend.empty() && config.allow_vdd_autoselect)) &&
       hwdevice_type == mem_type_e::dxgi && config::video.capture_target != "window" &&
       (is_running_as_system_user || !display_device::w_utils::is_current_session_rdp()) &&
-      dxgi::vdd_capture_policy::is_direct_target(display_device::enum_available_devices(), display_name, ZAKO_NAME);
+      (service_target || dxgi::vdd_capture_policy::is_direct_target(display_device::enum_available_devices(), display_name, ZAKO_NAME));
 
     if (capture_backend.empty()) {
       if (is_running_as_system_user) {
@@ -1377,6 +1388,7 @@ namespace platf {
       }
 
       if (ret) {
+        if (type != "vdd") console_input_bridge::disable_for_standard_capture();
         cursor_channel::set_producer_available(type == "ddx" || type == "vdd");
         return ret;
       }
@@ -1392,7 +1404,13 @@ namespace platf {
   }
 
   std::vector<std::string>
-  display_names(mem_type_e) {
+  display_names(mem_type_e dev_type) {
+    // The service captures its sealed producer without an interactive desktop output.
+    if (dev_type == mem_type_e::dxgi && console_input_bridge::persistent_service_core &&
+        config::video.capture == "vdd") {
+      return { std::string { VDD_NAME } };
+    }
+
     std::vector<std::string> display_names;
 
     HRESULT status;
