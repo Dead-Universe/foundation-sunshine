@@ -722,11 +722,11 @@ namespace platf::dxgi {
         adapter_name.clear();
       }
 
-      for (int x = 0; factory->EnumAdapters1(x, &adapter_p) != DXGI_ERROR_NOT_FOUND; ++x) {
+      for (UINT x = 0; factory->EnumAdapters1(x, &adapter_p) == S_OK && adapter_p; ++x) {
         dxgi::adapter_t adapter_tmp { adapter_p };
 
         DXGI_ADAPTER_DESC1 adapter_desc;
-        adapter_tmp->GetDesc1(&adapter_desc);
+        if (FAILED(adapter_tmp->GetDesc1(&adapter_desc))) return -1;
 
         if (!adapter_name.empty() && adapter_desc.Description != adapter_name) {
           continue;
@@ -740,14 +740,14 @@ namespace platf::dxgi {
           if (enum_status == DXGI_ERROR_NOT_FOUND) {
             break;
           }
-          if (FAILED(enum_status)) {
+          if (FAILED(enum_status) || !output_p) {
             BOOST_LOG(warning) << "[Display Init] Failed to enumerate outputs [0x"sv << util::hex(enum_status).to_string_view() << ']';
             break;
           }
           dxgi::output_t output_tmp { output_p };
 
           DXGI_OUTPUT_DESC desc;
-          output_tmp->GetDesc(&desc);
+          if (FAILED(output_tmp->GetDesc(&desc))) return -1;
 
           if (!output_name.empty() && desc.DeviceName != output_name) {
             continue;
@@ -1459,10 +1459,10 @@ namespace platf {
     }
 
     dxgi::adapter_t::pointer adapter_p;
-    for (int x = 0; factory->EnumAdapters1(x, &adapter_p) != DXGI_ERROR_NOT_FOUND; ++x) {
+    for (UINT x = 0; factory->EnumAdapters1(x, &adapter_p) == S_OK && adapter_p; ++x) {
       dxgi::adapter_t adapter { adapter_p };
       DXGI_ADAPTER_DESC1 adapter_desc;
-      adapter->GetDesc1(&adapter_desc);
+      if (FAILED(adapter->GetDesc1(&adapter_desc))) return {};
 
       BOOST_LOG(debug)
         << std::endl
@@ -1480,14 +1480,14 @@ namespace platf {
         if (enum_status == DXGI_ERROR_NOT_FOUND) {
           break;
         }
-        if (FAILED(enum_status)) {
+        if (FAILED(enum_status) || !output_p) {
           BOOST_LOG(warning) << "Failed to enumerate outputs [0x"sv << util::hex(enum_status).to_string_view() << ']';
           break;
         }
         dxgi::output_t output { output_p };
 
         DXGI_OUTPUT_DESC desc;
-        output->GetDesc(&desc);
+        if (FAILED(output->GetDesc(&desc))) return {};
 
         auto device_name = to_utf8(desc.DeviceName);
 
@@ -1550,10 +1550,10 @@ namespace platf {
     }
 
     dxgi::adapter_t::pointer adapter_p;
-    for (int x = 0; factory->EnumAdapters1(x, &adapter_p) != DXGI_ERROR_NOT_FOUND; ++x) {
+    for (UINT x = 0; factory->EnumAdapters1(x, &adapter_p) == S_OK && adapter_p; ++x) {
       dxgi::adapter_t adapter { adapter_p };
       DXGI_ADAPTER_DESC1 adapter_desc;
-      adapter->GetDesc1(&adapter_desc);
+      if (FAILED(adapter->GetDesc1(&adapter_desc))) return {};
 
       auto adapter_name = to_utf8(adapter_desc.Description);
       adapter_names.emplace_back(std::move(adapter_name));
@@ -1571,7 +1571,7 @@ namespace platf {
 
     std::string signature;
     dxgi::adapter_t::pointer adapter_p;
-    for (int x = 0; factory->EnumAdapters1(x, &adapter_p) != DXGI_ERROR_NOT_FOUND; ++x) {
+    for (UINT x = 0; factory->EnumAdapters1(x, &adapter_p) == S_OK && adapter_p; ++x) {
       dxgi::adapter_t adapter { adapter_p };
       DXGI_ADAPTER_DESC1 desc;
       if (FAILED(adapter->GetDesc1(&desc))) {
