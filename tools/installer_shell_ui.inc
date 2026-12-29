@@ -968,6 +968,24 @@ component_list() {
   return list;
 }
 
+#ifdef SUNSHINE_BUNDLE_VBCABLE
+// The UI worker runs Inno silently with an explicit component list. Ask before
+// elevation, never during a headless update. The signed-driver check stays in the helper.
+bool
+offer_vbcable() {
+  for (const auto key : { L"SOFTWARE\\VB-Audio\\Cable", L"SYSTEM\\CurrentControlSet\\Services\\VBAudioVACMME" }) {
+    HKEY handle = nullptr;
+    const auto status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &handle);
+    if (status == ERROR_SUCCESS) RegCloseKey(handle);
+    if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND) return false;
+  }
+  const auto text = S.v.zh ?
+    L"是否安装 VB-CABLE 标准版虚拟声卡？\n\n没有声音输出设备的虚拟机可以用它传输声音。选择“是”后，请在 VB-Audio 原厂窗口中完成安装。安装后可能需要重启。\n\nDonationware · https://vb-audio.com/Cable/" :
+    L"Install the standard VB-CABLE virtual audio device?\n\nIt provides audio on VMs without a playback device. Choose Yes to open the VB-Audio installer during setup. A restart may be needed.\n\nDonationware · https://vb-audio.com/Cable/";
+  return MessageBoxW(g_uac_owner ? g_uac_owner : S.window, text, L"Foundation Sunshine", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+}
+#endif
+
 void
 begin_install() {
   if (S.worker || S.run_starting) return;  // a run is already in flight or being started: a repeated trigger (a double click, a second press) must not start a second engine beside it
@@ -1018,6 +1036,9 @@ begin_install() {
     g_run.worker_copy.clear();
   std::wstring parameters = L"--worker --run-id " + g_run.id + L" --shell-pid " + std::to_wstring(GetCurrentProcessId());
   if (!g_run.components.empty()) parameters += L" --components " + g_run.components;
+#ifdef SUNSHINE_BUNDLE_VBCABLE
+  if (offer_vbcable()) parameters += L" --with-vbcable";
+#endif
   if (!g_run.tasks.empty()) parameters += L" --tasks " + g_run.tasks;
   if (!g_run.dir.empty()) parameters += L" --dir \"" + g_run.dir + L"\"";
   if (g_run.dir_unsafe_ok) parameters += L" --dir-unsafe-ok";
