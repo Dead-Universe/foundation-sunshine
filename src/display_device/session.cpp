@@ -22,6 +22,7 @@
   #include "src/platform/windows/privacy_screen.h"
   #include "src/platform/windows/vulkan_hdr_bridge_session.h"
   #include "src/stream.h"
+  #include "src/platform/windows/service_vdd.h"
 #endif
 #include "src/process.h"
 #include "src/rtsp.h"
@@ -448,10 +449,9 @@ namespace display_device {
 
     // 恢复运行中的应用时可能换成另一个客户端。取消旧的延迟恢复任务，
     // 但在完成模式兼容性判断前保留当前 VDD；仅客户端身份变化不要求重建。
+    const std::string new_client_id = get_client_id_from_session(session);
     if (!is_reconfigure) {
-      if (const std::string new_client_id = get_client_id_from_session(session);
-        !current_vdd_client_id.empty() && !new_client_id.empty() &&
-        current_vdd_client_id != new_client_id) {
+      if (!current_vdd_client_id.empty() && !new_client_id.empty() && current_vdd_client_id != new_client_id) {
         BOOST_LOG(info) << "New client is resuming the app; preserving the current VDD while checking the requested mode";
         cancel_pending_display_retry();
       }
@@ -468,6 +468,34 @@ namespace display_device {
         "Set display, VDD, resolution, refresh rate, and HDR options to Auto or valid values, then try again."
       };
     }
+
+#ifdef _WIN32
+    if (platf::service_vdd::enabled() && parsed_config->use_vdd.value_or(false) &&
+        !intent.privacy_artwork && config.capture_target != "window") {
+      if (!is_reconfigure && rtsp_stream::session_count() > 0) {
+        return {configure_result_t::result_e::success, {}, {}};
+      }
+      const vdd_utils::hdr_brightness_t brightness {session.hdr_capabilities.max_nits,
+          session.hdr_capabilities.min_nits, session.hdr_capabilities.max_full_frame_nits};
+      const auto physical = vdd_utils::get_client_physical_size(session.client_name);
+      if (!platf::service_vdd::prepare_monitor(*parsed_config, session.width, session.height, session.fps, brightness, physical)) {
+        return {configure_result_t::result_e::vdd_create_failed,
+            "Sunshine could not prepare the sealed virtual display.",
+            "Check the virtual display driver and requested display mode, then try again."};
+      }
+      // Session 0 has no console-local CCD device IDs. The following encoder
+      // probe must validate the real sealed producer; do not invent an ID.
+      current_use_vdd = true;
+      current_device_prep = parsed_config->device_prep;
+      current_vdd_prep = parsed_config->vdd_prep;
+      current_vdd_client_id = new_client_id;
+      current_vdd_hdr_brightness = brightness;
+      pending_vdd_.clear(false);
+      cancel_pending_display_retry();
+      BOOST_LOG(info) << "[service-vdd] Driver preparation completed; validating the sealed capture producer";
+      return {configure_result_t::result_e::success, {}, {}};
+    }
+#endif
 
     // Parsing is side-effect free. From this point on, parsed_config is the
     // single source of truth for whether this session needs VDD preparation.
@@ -1280,6 +1308,16 @@ namespace display_device {
     // the VDD. The layer itself is pass-through, but registration must remain
     // scoped to the stream that requested HDR on a Zako display.
     platf::vulkan_hdr_bridge::disable();
+    if (platf::service_vdd::enabled() && current_use_vdd.value_or(false)) {
+      platf::service_vdd::single_display.store(false);
+      if (!config::video.vdd_keep_enabled) {
+        vdd_ioctl::send_command(L"DESTROYMONITOR");
+      }
+      current_vdd_client_id.clear();
+      current_vdd_hdr_brightness.reset();
+      stop_timer_and_clear_vdd_state();
+      return;
+    }
     if (settings.load_privacy_baseline()) {
       // During exclusive capture the VDD can be the only active Windows path.
       // Removing it first can leave CCD with no active source from which to restore.
