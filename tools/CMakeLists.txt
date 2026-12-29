@@ -88,6 +88,7 @@ set_target_properties(sunshinesvc PROPERTIES CXX_STANDARD 23)
 target_link_libraries(sunshinesvc
         PRIVATE Threads::Threads
         ole32
+        setupapi
         userenv
         wtsapi32
         ${PLATFORM_LIBRARIES}
