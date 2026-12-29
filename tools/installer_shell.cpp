@@ -877,6 +877,12 @@ wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     g_run.components = only_component_chars(command_value(command_line, L"--components"));
     for (const wchar_t ch : command_value(command_line, L"--shell-pid"))
       if (ch >= L'0' && ch <= L'9') g_run.shell_pid.push_back(ch);
+#ifdef SUNSHINE_BUNDLE_VBCABLE
+    // The worker accepts only letters and commas from --components. Add the
+    // literal Inno id here without relaxing that filter.
+    if (!g_run.shell_pid.empty() && !g_run.components.empty() && has_argument(L"--with-vbcable"))
+      g_run.components += L",vb_cable";
+#endif
     g_run.dir = installer_dir::option_value(command_line, L"--dir");
     g_run.dir_given = has_argument(L"--dir");
     g_run.dir_unsafe_ok = has_argument(L"--dir-unsafe-ok");
